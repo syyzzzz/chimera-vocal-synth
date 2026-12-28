@@ -6,13 +6,16 @@ A performance fork by **Syzzling** based on [Jameson Hodge’s CHIMERA and its c
 
 ## What changed
 
-- The Rust renderer accepts voice overrides and beatbox patterns. Singing gives consonants more time.
+- The Rust renderer accepts voice overrides and beatbox patterns. The custom notes renderer gives consonants more time.
 - The player synchronizes optional audio layers and adds section navigation, backing voices and separate display spelling.
 - The visualizer adds Hangul caption handling, custom styling and staggered ending poses.
 
 Run `bun install`, then `bun run dev` with the upstream Rust/Wasm prerequisites below. The default playground is upstream. To try the extensions, use your own local show under `public/shows/demo/` with `?show=demo`. See [the loader](src/ui/components/DuetPage.tsx) for required audio and telemetry. Syzzling Studio exports the optional sections and endingFairy fields. Production files stay private.
 
-The linked cover performance credits BESTie as the original performing group. The code license does not grant rights to recordings, compositions or artwork. Original project documentation follows.
+### Performance credits
+
+*Love Options* (연애의 조건) was performed by BESTie and composed and produced by Brave Brothers / Brave Sound. Syzzling handled the cover arrangement, Hangul alignment, performer styling, choreography and capture. The production used Rust, WebAssembly, Three.js, React, Zustand, Vite, Bun, Playwright (Apache-2.0), Apple AVFoundation and VideoToolbox. See upstream for component licenses and notices.
+ The code license does not grant rights to recordings, compositions or artwork. Original project documentation follows.
 
 ---
 

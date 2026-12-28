@@ -193,6 +193,15 @@ fn medial_glide(syl: &Syllable) -> f64 {
 
 /// Plan a whole melody: one utterance per phrase, so each phrase gets its own breath.
 pub fn plan_song(notes: &[SungNote], o: &SongOptions) -> Plan {
+    plan_with_consonants(notes, o, 0.8)
+}
+
+/// Use longer consonants for Syzzling's custom notes renderer.
+pub fn plan_performance(notes: &[SungNote], o: &SongOptions) -> Plan {
+    plan_with_consonants(notes, o, 0.9)
+}
+
+fn plan_with_consonants(notes: &[SungNote], o: &SongOptions, scale: f64) -> Plan {
     let beat = 60.0 / o.bpm;
     let mut gestures: Vec<Gesture> = Vec::new();
     let mut segments: Vec<PlannedSegment> = Vec::new();
@@ -233,7 +242,7 @@ pub fn plan_song(notes: &[SungNote], o: &SongOptions) -> Plan {
             if melisma(&notes[k].syl) {
                 return Vec::new();
             }
-            let mut on = consonants_at(&notes[k].syl.onset, o.body, 0.90, onset_hz(k));
+            let mut on = consonants_at(&notes[k].syl.onset, o.body, scale, onset_hz(k));
             // a rising nucleus's medial glide ends the onset, so it is done by the beat
             if let Some(a) = onglide(&notes[k].syl.nucleus.ipa) {
                 on.push(nucleus_part(a, medial_glide(&notes[k].syl), onset_hz(k), &notes[k].syl.nucleus));
@@ -243,7 +252,7 @@ pub fn plan_song(notes: &[SungNote], o: &SongOptions) -> Plan {
         let mut onsets: Vec<_> = (i..=j).map(onset_for).collect();
         let next_onset = (j + 1 < notes.len()).then(|| starts[j + 1] - total(&onset_for(j + 1)));
         let mut codas: Vec<Vec<Segment>> = (i..=j)
-            .map(|k| if k < j && melisma(&notes[k + 1].syl) { Vec::new() } else { consonants_at(&last_of_chain(notes, k).coda, o.body, 0.90, hz_of(k)) })
+            .map(|k| if k < j && melisma(&notes[k + 1].syl) { Vec::new() } else { consonants_at(&last_of_chain(notes, k).coda, o.body, scale, hz_of(k)) })
             .collect();
         // the phrase's last vowel leaves a short breath before the next phrase. The call's last
         // phrase is followed by a rest (callers split phrases at rests), so the breath comes from

@@ -19,7 +19,7 @@ use chimera::phonetics::planner::{
 };
 use chimera::phonetics::sing::{
     LegatoFrom, NoteOnOptions, SongOptions, SungNote, midi_to_hz, plan_note_off, plan_note_on,
-    plan_song,
+    plan_performance, plan_song,
 };
 use chimera::phonetics::songs::{DEMO_SONGS, DemoSong};
 use chimera::phonetics::mandarin::{MandarinLexicon, is_han};
@@ -695,7 +695,7 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
         if phrase.is_empty() {
             return;
         }
-        let plan = plan_song(phrase, &SongOptions { body: mix, bpm, t0: start, vibrato, ..Default::default() });
+        let plan = plan_performance(phrase, &SongOptions { body: mix, bpm, t0: start, vibrato, ..Default::default() });
         v.schedule(&plan.gestures);
         *end = js_max(*end, plan.end);
         phrase.clear();
