@@ -1,3 +1,21 @@
+# Syzzling × CHIMERA
+
+A performance fork by **Syzzling** based on [Jameson Hodge’s CHIMERA and its contributors](https://github.com/jamesondh/chimera-vocal-synth/tree/bd269c5d13e9dd04c099eec5fff769ccc5f52c43). The physical voice engine, language front ends, rig and original duet player come from upstream. See the [research and data credits](docs/architecture.md#references-and-credits), original history and [MIT license](LICENSE).
+
+[Watch the performances](https://www.youtube.com/channel/UCEUDosKMsRLTXAOWBUviyGg) · [Review the first extension changes](tests/syzzling.test.ts)
+
+## What changed
+
+- The Rust renderer accepts voice overrides and beatbox patterns. Singing gives consonants more time.
+- The player synchronizes optional audio layers and adds section navigation, backing voices and separate display spelling.
+- The visualizer adds Hangul caption handling, custom styling and staggered ending poses.
+
+Run `bun install`, then `bun run dev` with the upstream Rust/Wasm prerequisites below. The default playground is upstream. To try the extensions, use your own local show under `public/shows/demo/` with `?show=demo`. See [the loader](src/ui/components/DuetPage.tsx) for required audio and telemetry. Syzzling Studio exports the optional sections and endingFairy fields. Production files stay private.
+
+The linked cover performance credits BESTie as the original performing group. The code license does not grant rights to recordings, compositions or artwork. Original project documentation follows.
+
+---
+
 # CHIMERA
 
 A physical-modeling voice synthesizer in the browser. Every sound comes from a simulated
