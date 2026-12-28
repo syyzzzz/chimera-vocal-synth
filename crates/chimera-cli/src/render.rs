@@ -589,10 +589,71 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
     let input = a.first().ok_or("render notes <in.json> <out> [male|female|child] [--artic tracks.json] [--tele voice.tele]")?;
     let out_name = wav_name(arg(a, 1, "out/notes"));
     let body_name = arg(a, 2, "male");
-    let b = body(body_name)?;
     let text = std::fs::read_to_string(input).map_err(|e| format!("{input}: {e}"))?;
     let j: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{input}: {e}"))?;
+    let mix = if let Some(vo) = j.get("voice") {
+        let base = body_mix(body_name)?;
+        BodyMix::new(
+            vo.get("female").and_then(|x| x.as_f64()).unwrap_or(base.female),
+            vo.get("child").and_then(|x| x.as_f64()).unwrap_or(base.child),
+        )
+    } else {
+        body_mix(body_name)?
+    };
+    let mut b = mix.body();
+    if let Some(vo) = j.get("voice") {
+        if let Some(s) = vo.get("scale").and_then(|x| x.as_f64()) { b.scale = s; }
+        if let Some(p) = vo.get("pharynx").and_then(|x| x.as_f64()) { b.pharynx = p; }
+        if let Some(f) = vo.get("fold_length").and_then(|x| x.as_f64()) { b.fold_length = f; }
+        if let Some(o) = vo.get("open_phase").and_then(|x| x.as_f64()) { b.open_phase = o; }
+    }
     let bpm = j["bpm"].as_f64().ok_or("bpm missing")?;
+    let t0 = j["t0"].as_f64().unwrap_or(0.3);
+    // Optional beatbox track mode: {"bpm", "t0", "beatbox": {"pattern": "B . t . Pf . t . ...", "bars": 96}}
+    if let Some(bb) = j.get("beatbox") {
+        let pattern = bb["pattern"].as_str().ok_or("beatbox.pattern missing")?;
+        let bars = bb["bars"].as_f64().unwrap_or(4.0);
+        let steps = parse_beat(pattern);
+        if steps.is_empty() {
+            return Err("beatbox.pattern has no steps".into());
+        }
+        let step_dur = 60.0 / bpm / 4.0;
+        let mut v = HumanVoice::new(FS, b, 2);
+        v.set_articulation(&beat_ready(mix), None);
+        v.set_source(&SourcePatch { f0: Some(100.0), voiced: Some(true), pressure: Some(8.5), ..Default::default() });
+        v.set_gate(0.0);
+        let mut player = BeatPlayer::new();
+        player.body = mix;
+        let total_steps = js_round(bars * steps.len() as f64) as usize;
+        for si in 0..total_steps {
+            if let Some(st) = &steps[si % steps.len()] {
+                let hit = t0 + si as f64 * step_dur;
+                let mut gs = Vec::new();
+                player.gestures(st, hit, step_dur, &mut gs);
+                v.schedule(&gs);
+            }
+        }
+        let end = t0 + total_steps as f64 * step_dur;
+        let n = js_round(FS * (end + 0.4)) as usize;
+        let mut out = vec![0f32; n];
+        let (frames, rec) = if artic_out.is_some() || tele_out.is_some() {
+            render_tracked(&mut v, &mut out, artic_out.is_some(), tele_out.is_some())?
+        } else {
+            render_blocks(&mut v, &mut out);
+            (Vec::new(), None)
+        };
+        ctx.write_wav(&out_name, &out)?;
+        println!("{out_name}: {} s, peak {}, {total_steps} beatbox steps", fixed(n as f64 / FS, 2), fixed(peak(&out), 3));
+        if let Some(path) = &artic_out {
+            let ja = serde_json::json!({"rate": ARTIC_RATE, "body": body_name, "keys": ArticKey::NAMES, "frames": frames});
+            std::fs::write(path, ja.to_string()).map_err(|e| format!("{path}: {e}"))?;
+        }
+        if let (Some(path), Some(r)) = (&tele_out, rec) {
+            std::fs::write(path, r.bytes(mix)).map_err(|e| format!("{path}: {e}"))?;
+            println!("{path}: {} telemetry frames every {TELE_HOP} samples", r.frames);
+        }
+        return Ok(());
+    }
     let vibrato = j["vibrato"].as_f64().unwrap_or(35.0);
     let raw: Vec<[f64; 2]> = serde_json::from_value(j["notes"].clone()).map_err(|e| format!("notes: {e}"))?;
     // "syllables" sing what a language front end wrote; otherwise the lyrics go through the front
@@ -615,11 +676,16 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
     let beat = 60.0 / bpm;
     let mut v = HumanVoice::new(FS, b, 2);
     let first = raw.iter().find(|n| n[0] > 0.0).ok_or("no notes")?;
+    let vo = j.get("voice");
     v.set_source(&SourcePatch {
         f0: Some(midi_to_hz(first[0])),
         voiced: Some(true),
-        pressure: Some(9.0),
-        tension: Some(0.55),
+        pressure: Some(vo.and_then(|x| x.get("pressure")).and_then(|x| x.as_f64()).unwrap_or(9.0)),
+        tension: Some(vo.and_then(|x| x.get("tension")).and_then(|x| x.as_f64()).unwrap_or(0.55)),
+        breathiness: vo.and_then(|x| x.get("breathiness")).and_then(|x| x.as_f64()),
+        brightness: vo.and_then(|x| x.get("brightness")).and_then(|x| x.as_f64()),
+        roughness: vo.and_then(|x| x.get("roughness")).and_then(|x| x.as_f64()),
+        vibrato_rate: vo.and_then(|x| x.get("vibrato_rate")).and_then(|x| x.as_f64()),
         ..Default::default()
     });
     let (mut t, mut k, mut end) = (t0, 0usize, 0.0f64);
@@ -629,7 +695,7 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
         if phrase.is_empty() {
             return;
         }
-        let plan = plan_song(phrase, &SongOptions { body: body_name.into(), bpm, t0: start, vibrato, ..Default::default() });
+        let plan = plan_song(phrase, &SongOptions { body: mix, bpm, t0: start, vibrato, ..Default::default() });
         v.schedule(&plan.gestures);
         *end = js_max(*end, plan.end);
         phrase.clear();
@@ -663,7 +729,7 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
         println!("{path}: {} frames at {ARTIC_RATE} Hz", frames.len());
     }
     if let (Some(path), Some(r)) = (&tele_out, rec) {
-        std::fs::write(path, r.bytes(body_mix(body_name)?)).map_err(|e| format!("{path}: {e}"))?;
+        std::fs::write(path, r.bytes(mix)).map_err(|e| format!("{path}: {e}"))?;
         println!("{path}: {} telemetry frames every {TELE_HOP} samples", r.frames);
     }
     Ok(())
