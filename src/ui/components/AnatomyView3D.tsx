@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { Anatomy3D } from "../render/anatomy3d.ts";
+import { Anatomy3D, type HeadStyle } from "../render/anatomy3d.ts";
 import { Petting } from "../render/petting.ts";
 import { drawReadouts } from "../render/readouts.ts";
 import { recording } from "../../song/record.ts";
@@ -30,6 +30,24 @@ import type { TelemetryMessage } from "../../worklet/protocol.ts";
  * body's model and view flags, and each frame's telemetry. `tele` null holds the head in `artic`
  * with the voice at rest; a new `epoch` (a seek) drops the face's and the airflow's history.
  */
+export interface EndingFairyState {
+  active: boolean;
+  /** seconds since this member's Ending Fairy moment began */
+  elapsed: number;
+  wink: number;
+  winkSide: 1 | -1;
+  tilt: number;
+  breath: number;
+  smile: number;
+  color: string;
+  tag?: string;
+  /** optional dance pose: "hip-waist" shows the full-body Excuse Me figurine below the head */
+  pose?: "closeup" | "hip-waist";
+  /** smooth 0..1 visibility ramp for the full-body figurine */
+  figurine?: number;
+  hipSide?: 1 | -1;
+}
+
 export interface HeadFeed {
   model: VoiceModel;
   view: ViewFlags;
@@ -38,6 +56,77 @@ export interface HeadFeed {
   maxDpr?: number;
   /** which way the head turns to show its face (see Anatomy3D.facing) */
   facing?: 1 | -1;
+  /** optional visual personalization (hair, accent, earrings) */
+  style?: HeadStyle;
+  /** optional K-pop Ending Fairy (엔딩요정) pose & broadcast overlay state */
+  endingFairy?: () => EndingFairyState | null;
+}
+
+function drawEndingFairyOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, ef: EndingFairyState, compact: boolean, hasReadouts: boolean): void {
+  const fade = Math.min(1, ef.elapsed / 0.55);
+  if (fade <= 0) return;
+  const col = ef.color;
+  ctx.save();
+  ctx.globalAlpha = fade;
+
+  // Crop bounds inward so the Ending Fairy viewfinder & badges never overlap Chimera stats
+  const x0 = 14;
+  const x1 = hasReadouts && !compact ? Math.max(x0 + 120, w - Math.min(348, w * 0.43)) : w - 14;
+  const y0 = hasReadouts && compact ? 64 : 16;
+  const y1 = hasReadouts && compact ? Math.max(y0 + 80, h - 98) : h - 16;
+  const bw = Math.max(60, x1 - x0);
+  const bh = Math.max(60, y1 - y0);
+
+  // Broadcast camera viewfinder corner brackets
+  const arm = Math.max(12, Math.min(22, Math.min(bw, bh) * 0.1));
+  ctx.strokeStyle = col;
+  ctx.lineWidth = 1.6;
+  ctx.shadowColor = col;
+  ctx.shadowBlur = 10;
+  ctx.beginPath();
+  // TL
+  ctx.moveTo(x0, y0 + arm); ctx.lineTo(x0, y0); ctx.lineTo(x0 + arm, y0);
+  // TR
+  ctx.moveTo(x1 - arm, y0); ctx.lineTo(x1, y0); ctx.lineTo(x1, y0 + arm);
+  // BL
+  ctx.moveTo(x0, y1 - arm); ctx.lineTo(x0, y1); ctx.lineTo(x0 + arm, y1);
+  // BR
+  ctx.moveTo(x1 - arm, y1); ctx.lineTo(x1, y1); ctx.lineTo(x1, y1 - arm);
+  ctx.stroke();
+
+  // Pulsing LIVE dot + 엔딩요정 badge (top-left inside cropped safe frame)
+  const pulse = 0.55 + 0.45 * Math.sin(ef.elapsed * 5.2);
+  ctx.fillStyle = col;
+  ctx.globalAlpha = fade * pulse;
+  ctx.beginPath();
+  ctx.arc(x0 + 10, y0 + 14, 3.6, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.globalAlpha = fade;
+  ctx.font = `700 12px "Apple SD Gothic Neo", "Noto Sans KR", sans-serif`;
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText("엔딩요정", x0 + 19, y0 + 14.5);
+
+  // Drifting sparkles & hearts strictly inside the cropped frame
+  const count = 9;
+  for (let i = 0; i < count; i++) {
+    const seed = i * 1.73205 + 0.4;
+    const cycle = (ef.elapsed * (0.28 + (i % 3) * 0.08) + (seed % 1)) % 1;
+    const xFrac = 0.1 + ((i * 0.6180339) % 1) * 0.8;
+    const x = x0 + bw * xFrac + Math.sin(ef.elapsed * 2.2 + i * 1.9) * 8;
+    const y = y1 - 18 - cycle * Math.max(24, bh - 40);
+    const a = fade * Math.sin(cycle * Math.PI) * 0.9;
+    const isHeart = i % 3 === 0;
+    const sz = isHeart ? 13 : 11 + (i % 2) * 4;
+    ctx.globalAlpha = a;
+    ctx.fillStyle = i % 2 === 0 ? col : "#ffffff";
+    ctx.font = `700 ${sz}px "Apple SD Gothic Neo", "Noto Sans KR", sans-serif`;
+    ctx.textAlign = "center";
+    ctx.fillText(isHeart ? "♡" : "✦", x, y);
+  }
+  ctx.restore();
 }
 
 const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
@@ -81,6 +170,7 @@ export function AnatomyView3D(props: { slots?: SlotsFn; info?: InfoFn; showForma
     const r = new Anatomy3D();
     r.centred = !readoutsRef.current;
     r.facing = feedRef.current?.facing ?? 1;
+    r.style = feedRef.current?.style;
     const glow = new Glow();
     const camera = r.camera;
     const controls = new OrbitControls(camera, canvas);
@@ -172,10 +262,12 @@ export function AnatomyView3D(props: { slots?: SlotsFn; info?: InfoFn; showForma
     let fTick = 0;
     let formants: number[] = [];
     let epoch = -1;
+    let fairyOn = false;
     const loop = (now: number) => {
-      const dt = Math.min(0.05, (now - last) / 1000);
+      const fixedDt = (window as { __chimeraDt?: number }).__chimeraDt;
+      const dt = fixedDt ?? Math.min(0.05, (now - last) / 1000);
       // the face's expression keeps real time (a held note lasts as long at a low frame rate)
-      const elapsed = Math.min(0.5, (now - last) / 1000);
+      const elapsed = fixedDt ?? Math.min(0.5, (now - last) / 1000);
       last = now;
       if (maxDpr() !== dpr) fit();
       const st = useStore.getState();
@@ -196,8 +288,26 @@ export function AnatomyView3D(props: { slots?: SlotsFn; info?: InfoFn; showForma
       // recording a clip: the head without the measurements
       const clean = !feed && recording.on;
       const view = feed ? feed.view : clean ? { ...st.view, calipers: false, grid: false } : (viewRef.current ?? st.view);
+      const ef = feed?.endingFairy?.() ?? null;
+      const efActive = Boolean(ef?.active);
       r.face.content = pet.content;
       r.face.update(tele, elapsed);
+      if (efActive && ef) {
+        r.gazeAtCamera = true;
+        r.wink = ef.wink;
+        r.winkSide = ef.winkSide;
+        r.smile = ef.smile;
+        r.endingFigurine = ef.pose === "hip-waist" ? (ef.figurine ?? 1) : 0;
+        if (ef.hipSide) r.endingHipSide = ef.hipSide;
+        r.face.tilt += ef.tilt;
+        r.face.nod += ef.breath;
+      } else {
+        r.gazeAtCamera = false;
+        r.wink = 0;
+        r.smile = 0;
+        r.endingFigurine = 0;
+      }
+      const efFullBody = efActive && ef?.pose === "hip-waist";
       const m = feed ? feed.model : model.current;
       if (m && w > 0 && h > 0) {
         if (posed !== m) {
@@ -206,7 +316,8 @@ export function AnatomyView3D(props: { slots?: SlotsFn; info?: InfoFn; showForma
             // open on the 2D view's side view, then turn to show the face
             camera.position.copy(p.side);
             controls.target.copy(p.target);
-            moveTo(p.home, p.target, 1.6);
+            moveTo(efFullBody ? p.fullBody : efActive ? p.front : p.home, efFullBody ? p.fullBodyTarget : p.target, 1.6);
+            fairyOn = efActive;
           } else {
             // another body: keep the view, centred on the new head
             off.copy(p.target).sub(posedTarget);
@@ -217,13 +328,19 @@ export function AnatomyView3D(props: { slots?: SlotsFn; info?: InfoFn; showForma
           posed = m;
         } else if (refit) {
           const p = r.poses(m);
-          moveTo(p.home, p.target, 0.4);
+          moveTo(efFullBody ? p.fullBody : efActive ? p.front : p.home, efFullBody ? p.fullBodyTarget : p.target, 0.4);
+          fairyOn = efActive;
+        } else if (efActive !== fairyOn) {
+          const p = r.poses(m);
+          moveTo(efFullBody ? p.fullBody : efActive ? p.front : p.home, efFullBody ? p.fullBodyTarget : p.target, efActive ? 1.25 : 0.75);
+          fairyOn = efActive;
         }
         refit = false;
         stepTween(dt);
         controls.update(dt);
         const f = m.frame(a);
-        const readouts = readoutsRef.current && !clean;
+        const isThumb = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("thumb") === "1";
+        const readouts = readoutsRef.current && !clean && !isThumb;
         if (readouts && (++fTick % 4 === 0 || formants.length === 0)) formants = m.transfer(a).formants;
         r.update(m, f, a, tele, view, dt);
         gl.render(r.scene, camera);
@@ -243,6 +360,7 @@ export function AnatomyView3D(props: { slots?: SlotsFn; info?: InfoFn; showForma
           drawReadouts(ctx, { w, h, compact: r.compact, slotX: w - Math.min(340, w * 0.42), slotY: h - Math.min(236, h * 0.3) }, formantsRef.current ? formants : [], info, slots);
         }
         overlayRef.current?.(ctx, r.faceView(m, f, a), m, f, a, { w, h, dt });
+        if (efActive && ef && !isThumb) drawEndingFairyOverlay(ctx, w, h, ef, r.compact, readouts);
         // the hearts start beside the crown on the side the face looks to, and drift that way
         crown = r.crown(m);
         pet.update(elapsed, [crown.x + r.facing * 7 * crown.cmPx, crown.y + 0.5 * crown.cmPx], crown.cmPx);

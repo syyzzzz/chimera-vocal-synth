@@ -665,6 +665,21 @@ export interface HeadDrawing {
 }
 export const APP_DRAWING: Readonly<HeadDrawing> = { inner: 1, bone: 1, outline: 1, shell: 1, features: 1, lipSkin: true, mounted: false, fade: null };
 
+export type HairStyle =
+  | "wavy"
+  | "bob"
+  | "ponytail"
+  | "bangs"
+  | "long_blunt_bangs"
+  | "short_curly"
+  | "long_right_bang"
+  | "long_wavy_center";
+export interface HeadStyle {
+  hair?: HairStyle;
+  accent?: string;
+  earrings?: boolean;
+}
+
 export class Anatomy3D {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(24, 1, 5, 2000);
@@ -672,6 +687,8 @@ export class Anatomy3D {
   private rest: Rest | null = null;
   private w = 1;
   private h = 1;
+  /** optional member visual personalization (3D vector hair, earrings, signature accent) */
+  style?: HeadStyle;
   /** a narrow screen: readouts above and below the head (as the 2D view) */
   compact = false;
   /** no readouts beside the head: keep it in the middle of a wide screen too */
@@ -684,6 +701,15 @@ export class Anatomy3D {
   /** the eyes look into the camera (as far as eyes turn) instead of wandering: a body's
    *  speaker addressing the viewer. The app's head leaves it off. */
   gazeAtCamera = false;
+  /** one-eyed wink intensity (0..1) and side (+1 right eye, -1 left eye), for Ending Fairy poses */
+  wink = 0;
+  winkSide: 1 | -1 = 1;
+  /** gentle smile corner lift (0..1), for Ending Fairy poses */
+  smile = 0;
+  /** full-body Ending Fairy dance figurine visibility (0..1), for Excuse Me hip-waist pose */
+  endingFigurine = 0;
+  /** side to pop the hip toward (+1 viewer-left / character-right, -1 opposite) */
+  endingHipSide: 1 | -1 = 1;
   private clock = 0;
   private readonly gaze = new Gaze();
   /** brows, lids, cheeks and the head's nods, from the voice (the view updates it) */
@@ -852,8 +878,8 @@ export class Anatomy3D {
     for (const p of this.particles) p.px = NaN;
   }
 
-  /** the head's centre and camera positions for this body: the turned "home" view and the 2D view's side */
-  poses(model: VoiceModel): { target: THREE.Vector3; home: THREE.Vector3; side: THREE.Vector3 } {
+  /** the head's centre and camera positions for this body: home, 2D side, front close-up, and full-body Ending Fairy */
+  poses(model: VoiceModel): { target: THREE.Vector3; home: THREE.Vector3; side: THREE.Vector3; front: THREE.Vector3; fullBody: THREE.Vector3; fullBodyTarget: THREE.Vector3 } {
     const r = this.restFor(model);
     const half = Math.tan((this.camera.fov * Math.PI) / 360);
     // fit the head's height (and its width in a narrow screen) at a male's size, so bodies compare
@@ -861,10 +887,25 @@ export class Anatomy3D {
     const target = r.center.clone();
     // facing left: the same three-quarter view from the head's other side
     const az = this.facing > 0 ? 0.62 : Math.PI - 0.62, el = 0.2;
+    const frontEl = 0.08;
+    const frontAz = this.facing > 0 ? 1.48 : Math.PI - 1.48; // nearly straight-on (+x) close-up
+    // Full-body Ending Fairy camera: straight-on (+x, Math.PI/2) so all 4 bodies stand upright in the same direction
+    const k = model.tract.scale;
+    const isThumb = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("thumb") === "1";
+    const fullBodyTarget = target.clone().add(new THREE.Vector3(0, (isThumb ? -29.5 : -21.5) * k, 0));
+    const fullBodyDist = Math.max(d * (isThumb ? 2.72 : 2.45), ((isThumb ? 53 : 46) * k) / half);
+    const fullBodyEl = isThumb ? 0.08 : 0.03;
+    const fullBodyAz = Math.PI / 2;
+    const fullBody = fullBodyTarget.clone().add(
+      new THREE.Vector3(Math.sin(fullBodyAz) * Math.cos(fullBodyEl), Math.sin(fullBodyEl), Math.cos(fullBodyAz) * Math.cos(fullBodyEl)).multiplyScalar(fullBodyDist),
+    );
     return {
       target,
       home: target.clone().add(new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)).multiplyScalar(d)),
       side: target.clone().add(new THREE.Vector3(0, 0, this.facing * d)),
+      front: target.clone().add(new THREE.Vector3(Math.sin(frontAz) * Math.cos(frontEl), Math.sin(frontEl), Math.cos(frontAz) * Math.cos(frontEl)).multiplyScalar(d * 0.80)),
+      fullBody,
+      fullBodyTarget,
     };
   }
 
@@ -1001,6 +1042,7 @@ export class Anatomy3D {
 
     B.gain = d.features;
     this.eyes(rest, dt, widen);
+    if (this.style) this.drawStyle(rest, model, k);
     if (pop) {
       // the nose's ridge, from the bridge down to under its tip (the midline profile's own piece of it)
       const By = (Y: number) => bodyPoint(model)(0, Y).y, lo = By(10.9), hi = By(15.0);
@@ -1061,8 +1103,565 @@ export class Anatomy3D {
     if (tele) this.drawTurbulence(model, f, tele);
     this.caliper = null;
     B.gain = 1;
+    if (this.endingFigurine > 0.01) this.drawEndingFigurine(rest, k);
     if (view.calipers) this.drawCaliper(f);
     B.end();
+  }
+
+  /**
+   * Stylized 3D glowing figurine attached below the singing head for the Excuse Me Ending Fairy pose:
+   * white sheer top + white shorts, hip popped out to the side, hand on waist, black thigh-high stockings
+   * with garter band, and black-and-white high-top sneakers.
+   */
+  private drawEndingFigurine(rest: Rest, k: number): void {
+    const alpha = this.endingFigurine;
+    if (alpha <= 0.01) return;
+    const B = this.beams;
+    const accent = this.style?.accent ?? V.pink;
+    const white = "#ffffff";
+    const pearl = "#dbe8ff";
+    const stocking = "#363e52";
+    const stockingRim = "#8fa1c7";
+    const sneakerDark = "#2a3040";
+    const side = this.endingHipSide; // +1 pops hip to viewer-left (+z), matching Music Bank pose
+    const sway = Math.sin(this.clock * 2.2) * 0.45 * k;
+    const breath = Math.sin(this.clock * 4.2) * 0.25 * k;
+
+    const head = rest.head;
+    const neckSlice = head.at(head.y0 + 2.2 * k);
+    const cx = neckSlice ? neckSlice.xw - 0.5 * k : rest.center.x - 1.0 * k;
+    // Start directly inside the base of the head's existing neck so there is zero gap!
+    const neckTopY = head.y0 + 3.4 * k;
+
+    const pushLine = (pts: V3[], color: string, width = 1.35, a = 0.88) => {
+      if (pts.length < 2) return;
+      const arr = new Float32Array(pts.length * 3);
+      for (let i = 0; i < pts.length; i++) {
+        arr[i * 3] = pts[i][0];
+        arr[i * 3 + 1] = pts[i][1];
+        arr[i * 3 + 2] = pts[i][2];
+      }
+      B.line(arr, pts.length, color, width, { alpha: a * alpha });
+    };
+
+    const drawRing = (c: V3, rx: number, rz: number, color: string, width = 1.2, a = 0.85, tiltY = 0, segs = 22) => {
+      const pts: V3[] = [];
+      for (let i = 0; i <= segs; i++) {
+        const ang = (i / segs) * Math.PI * 2;
+        const dx = Math.cos(ang) * rx;
+        const dz = Math.sin(ang) * rz;
+        pts.push([c[0] + dx, c[1] + Math.sin(ang) * tiltY, c[2] + dz]);
+      }
+      pushLine(pts, color, width, a);
+    };
+
+    const drawTube = (a0: V3, a1: V3, r0: number, r1: number, color: string, rimColor: string, rings = 5, ribs = 4, wRing = 1.15, wRib = 1.3, op = 0.85) => {
+      const dir: V3 = [a1[0] - a0[0], a1[1] - a0[1], a1[2] - a0[2]];
+      const len = Math.hypot(dir[0], dir[1], dir[2]) || 1;
+      const u: V3 = [dir[0] / len, dir[1] / len, dir[2] / len];
+      const ref: V3 = Math.abs(u[0]) < 0.8 ? [1, 0, 0] : [0, 0, 1];
+      const n1 = norm3(cross(u, ref));
+      const n2 = norm3(cross(u, n1));
+      const ringAt = (t: number, r: number, segs = 16): V3[] => {
+        const c: V3 = [a0[0] + dir[0] * t, a0[1] + dir[1] * t, a0[2] + dir[2] * t];
+        const pts: V3[] = [];
+        for (let i = 0; i <= segs; i++) {
+          const ang = (i / segs) * Math.PI * 2;
+          const ca = Math.cos(ang) * r, sa = Math.sin(ang) * r;
+          pts.push([c[0] + n1[0] * ca + n2[0] * sa, c[1] + n1[1] * ca + n2[1] * sa, c[2] + n1[2] * ca + n2[2] * sa]);
+        }
+        return pts;
+      };
+      for (let r = 0; r <= rings; r++) {
+        const t = r / rings;
+        pushLine(ringAt(t, r0 + (r1 - r0) * t), color, wRing, op * 0.82);
+      }
+      for (let b = 0; b < ribs; b++) {
+        const ang = (b / ribs) * Math.PI * 2;
+        const ca = Math.cos(ang), sa = Math.sin(ang);
+        const pts: V3[] = [];
+        for (let r = 0; r <= rings; r++) {
+          const t = r / rings;
+          const rad = r0 + (r1 - r0) * t;
+          pts.push([
+            a0[0] + dir[0] * t + (n1[0] * ca + n2[0] * sa) * rad,
+            a0[1] + dir[1] * t + (n1[1] * ca + n2[1] * sa) * rad,
+            a0[2] + dir[2] * t + (n1[2] * ca + n2[2] * sa) * rad,
+          ]);
+        }
+        pushLine(pts, b % 2 === 0 ? rimColor : color, wRib, op);
+      }
+    };
+
+    // Key anatomical landmarks (cm scaled by k) — seamlessly joined to the head's existing neck!
+    const shoulderY = neckTopY - 0.7 * k + breath;
+    const bustY = neckTopY - 7.2 * k + breath * 0.8;
+    const waistY = neckTopY - 14.7 * k + breath * 0.4;
+    const hipY = neckTopY - 22.2 * k;
+    const shortsHemY = neckTopY - 26.7 * k;
+
+    const hipPopZ = side * (5.4 * k + sway);
+    const waistZ = side * (1.8 * k + sway * 0.5);
+    const shoulderZ = -side * 0.6 * k;
+
+    // 1. Seamless scoop-neck collar overlapping the base of the head's neck (zero gap!)
+    drawRing([cx + 0.2 * k, neckTopY + 0.4 * k, 0], 2.5 * k, 2.9 * k, accent, 1.15, 0.78, 0, 18);
+    drawRing([cx + 0.2 * k, neckTopY - 0.2 * k, shoulderZ * 0.4], 2.8 * k, 4.0 * k, white, 1.45, 0.92, -side * 0.3 * k, 22);
+
+    // 2. White cropped/sheer top (shoulders -> bust -> waist -> draped hem)
+    const torsoLevels: Array<{ y: number; x: number; z: number; rx: number; rz: number; tilt: number; col: string; w: number }> = [
+      { y: shoulderY, x: cx, z: shoulderZ, rx: 3.1 * k, rz: 6.2 * k, tilt: -side * 0.6 * k, col: white, w: 1.5 },
+      { y: shoulderY - 3.2 * k, x: cx + 0.6 * k, z: shoulderZ * 0.4, rx: 4.1 * k, rz: 5.7 * k, tilt: -side * 0.3 * k, col: white, w: 1.4 },
+      { y: bustY, x: cx + 1.4 * k, z: waistZ * 0.3, rx: 4.5 * k, rz: 5.4 * k, tilt: 0, col: white, w: 1.55 },
+      { y: (bustY + waistY) * 0.5, x: cx + 0.7 * k, z: waistZ * 0.75, rx: 3.6 * k, rz: 4.3 * k, tilt: side * 0.3 * k, col: pearl, w: 1.3 },
+      { y: waistY, x: cx + 0.3 * k, z: waistZ, rx: 3.3 * k, rz: 4.0 * k, tilt: side * 0.7 * k, col: white, w: 1.5 },
+      // Sheer blouse bottom flare over the popped hip
+      { y: waistY - 3.8 * k, x: cx + 0.5 * k, z: waistZ + side * 1.9 * k, rx: 4.3 * k, rz: 5.5 * k, tilt: side * 1.4 * k, col: pearl, w: 1.35 },
+    ];
+    for (const lv of torsoLevels) drawRing([lv.x, lv.y, lv.z], lv.rx, lv.rz, lv.col, lv.w, 0.92, lv.tilt, 26);
+
+    // Vertical blouse drape lines (front, back, sides)
+    for (let s = 0; s < 8; s++) {
+      const ang = (s / 8) * Math.PI * 2;
+      const pts: V3[] = torsoLevels.map((lv) => [
+        lv.x + Math.cos(ang) * lv.rx,
+        lv.y + Math.sin(ang) * lv.tilt,
+        lv.z + Math.sin(ang) * lv.rz,
+      ]);
+      pushLine(pts, s % 2 === 0 ? white : pearl, 1.25, 0.84);
+    }
+
+    // 3. White fitted shorts over the popped hip
+    const hipLevels = [
+      { y: waistY - 2.0 * k, x: cx + 0.3 * k, z: waistZ + side * 1.3 * k, rx: 3.8 * k, rz: 4.7 * k, tilt: side * 1.2 * k },
+      { y: hipY, x: cx + 0.2 * k, z: hipPopZ, rx: 4.5 * k, rz: 5.9 * k, tilt: side * 1.8 * k },
+      { y: shortsHemY, x: cx + 0.6 * k, z: hipPopZ * 0.92, rx: 4.3 * k, rz: 5.7 * k, tilt: side * 1.5 * k },
+    ];
+    for (const lv of hipLevels) drawRing([lv.x, lv.y, lv.z], lv.rx, lv.rz, white, 1.5, 0.94, lv.tilt, 26);
+    for (let s = 0; s < 6; s++) {
+      const ang = (s / 6) * Math.PI * 2;
+      const pts: V3[] = hipLevels.map((lv) => [
+        lv.x + Math.cos(ang) * lv.rx,
+        lv.y + Math.sin(ang) * lv.tilt,
+        lv.z + Math.sin(ang) * lv.rz,
+      ]);
+      pushLine(pts, white, 1.3, 0.88);
+    }
+
+    // 4. Right arm (popped-hip side): HAND ON WAIST pose! (classic angled elbow triangle)
+    const rShoulder: V3 = [cx, shoulderY - 0.5 * k, shoulderZ + side * 6.0 * k];
+    const rElbow: V3 = [cx - 0.8 * k, waistY + 2.6 * k, hipPopZ + side * 8.6 * k];
+    const rWrist: V3 = [cx + 1.4 * k, waistY - 1.8 * k, waistZ + side * 4.3 * k];
+    // Short white sleeve cap on upper arm
+    const rSleeveEnd: V3 = [
+      rShoulder[0] + (rElbow[0] - rShoulder[0]) * 0.38,
+      rShoulder[1] + (rElbow[1] - rShoulder[1]) * 0.38,
+      rShoulder[2] + (rElbow[2] - rShoulder[2]) * 0.38,
+    ];
+    drawTube(rShoulder, rSleeveEnd, 2.0 * k, 1.8 * k, white, pearl, 3, 4, 1.25, 1.25, 0.92);
+    drawTube(rSleeveEnd, rElbow, 1.45 * k, 1.3 * k, accent, accent, 4, 4, 1.05, 1.25, 0.82);
+    drawTube(rElbow, rWrist, 1.25 * k, 1.05 * k, accent, accent, 4, 4, 1.05, 1.25, 0.85);
+    // Stylized hand resting on waist
+    drawRing(rWrist, 1.2 * k, 1.35 * k, white, 1.4, 0.9, 0, 12);
+
+    // 5. Left arm (relaxed behind/alongside hip)
+    const lShoulder: V3 = [cx, shoulderY - 0.5 * k, shoulderZ - side * 6.0 * k];
+    const lElbow: V3 = [cx - 1.8 * k, waistY + 1.5 * k, shoulderZ - side * 8.2 * k];
+    const lWrist: V3 = [cx - 0.6 * k, hipY - 2.5 * k, hipPopZ - side * 9.5 * k];
+    const lSleeveEnd: V3 = [
+      lShoulder[0] + (lElbow[0] - lShoulder[0]) * 0.38,
+      lShoulder[1] + (lElbow[1] - lShoulder[1]) * 0.38,
+      lShoulder[2] + (lElbow[2] - lShoulder[2]) * 0.38,
+    ];
+    drawTube(lShoulder, lSleeveEnd, 2.0 * k, 1.8 * k, white, pearl, 3, 4, 1.25, 1.25, 0.90);
+    drawTube(lSleeveEnd, lElbow, 1.45 * k, 1.3 * k, accent, accent, 4, 4, 1.0, 1.2, 0.78);
+    drawTube(lElbow, lWrist, 1.25 * k, 1.0 * k, accent, accent, 4, 4, 1.0, 1.2, 0.78);
+
+    // 6. Legs in Excuse Me ending strut pose (bent knees + black thigh-high stockings + garter + high-top sneakers!)
+    const drawLeg = (hipPt: V3, kneePt: V3, anklePt: V3, footTip: V3) => {
+      // Upper thigh skin (shorts hem down to thigh-high stocking top)
+      const stockTop: V3 = [
+        hipPt[0] + (kneePt[0] - hipPt[0]) * 0.28,
+        hipPt[1] + (kneePt[1] - hipPt[1]) * 0.28,
+        hipPt[2] + (kneePt[2] - hipPt[2]) * 0.28,
+      ];
+      drawTube(hipPt, stockTop, 2.85 * k, 2.6 * k, accent, accent, 2, 4, 1.0, 1.15, 0.75);
+      // Distinct thigh-high black stocking garter band (double crisp ring!)
+      drawRing(stockTop, 2.68 * k, 2.68 * k, stockingRim, 2.1, 0.98, 0, 20);
+      drawRing([stockTop[0], stockTop[1] - 0.75 * k, stockTop[2]], 2.62 * k, 2.62 * k, stockingRim, 1.8, 0.92, 0, 20);
+      // Black thigh-high stocking: thigh + calf (dark body + bright rim highlights so it pops on black!)
+      drawTube(stockTop, kneePt, 2.55 * k, 1.95 * k, stocking, stockingRim, 6, 5, 1.2, 1.35, 0.92);
+      drawTube(kneePt, anklePt, 1.9 * k, 1.35 * k, stocking, stockingRim, 7, 5, 1.15, 1.3, 0.92);
+      // Black high-top Converse-style sneaker + bright white sole & toe cap
+      const shoeTop: V3 = [anklePt[0], anklePt[1] + 2.0 * k, anklePt[2]];
+      const heel: V3 = [anklePt[0] - 1.4 * k, anklePt[1] - 2.4 * k, anklePt[2]];
+      drawTube(shoeTop, [anklePt[0], anklePt[1] - 1.5 * k, anklePt[2]], 1.55 * k, 1.75 * k, sneakerDark, stockingRim, 3, 4, 1.3, 1.35, 0.95);
+      // White rubber sole & toe cap outline
+      const sole: V3[] = [
+        heel,
+        [footTip[0], heel[1], footTip[2]],
+        [footTip[0] + 0.5 * k, heel[1] + 1.1 * k, footTip[2]],
+        [anklePt[0] + 1.2 * k, anklePt[1] - 0.4 * k, anklePt[2]],
+        [heel[0], heel[1] + 1.2 * k, heel[2]],
+        heel,
+      ];
+      pushLine(sole, white, 1.7, 0.95);
+      pushLine([heel, [footTip[0], heel[1], footTip[2]]], white, 2.2, 1.0);
+    };
+
+    // Right leg (popped hip side: bent knee angled forward, planted foot)
+    const rHip: V3 = [cx + 0.3 * k, shortsHemY, hipPopZ + side * 2.5 * k];
+    const rKnee: V3 = [cx + 4.8 * k, shortsHemY - 16.5 * k, hipPopZ + side * 1.4 * k];
+    const rAnkle: V3 = [cx + 0.8 * k, shortsHemY - 35.0 * k, hipPopZ - side * 0.4 * k];
+    const rToe: V3 = [cx + 5.2 * k, shortsHemY - 37.4 * k, hipPopZ + side * 0.5 * k];
+    drawLeg(rHip, rKnee, rAnkle, rToe);
+
+    // Left leg (trailing strut leg angled diagonally out to the opposite side!)
+    const lHip: V3 = [cx + 0.3 * k, shortsHemY, hipPopZ - side * 2.7 * k];
+    const lKnee: V3 = [cx + 2.8 * k, shortsHemY - 16.5 * k, hipPopZ - side * 8.6 * k];
+    const lAnkle: V3 = [cx - 0.4 * k, shortsHemY - 35.0 * k, hipPopZ - side * 10.6 * k];
+    const lToe: V3 = [cx + 4.0 * k, shortsHemY - 37.4 * k, hipPopZ - side * 11.4 * k];
+    drawLeg(lHip, lKnee, lAnkle, lToe);
+  }
+
+  /** Personalized 3D glowing vector hair and accessories for each singer. */
+  private drawStyle(rest: Rest, model: VoiceModel, k: number): void {
+    const st = this.style;
+    if (!st) return;
+    const B = this.beams;
+    const col = st.accent ?? V.blue;
+    const By = (Y: number) => bodyPoint(model)(0, Y).y;
+    const head = rest.head;
+    const crownY = head.y1 + 0.15 * k;
+    const swayClock = this.clock * 2.0;
+
+    const pushStrand = (pts: V3[], width = 1.25, alpha = 0.78) => {
+      if (pts.length < 2) return;
+      const a = new Float32Array(pts.length * 3);
+      for (let i = 0; i < pts.length; i++) {
+        a[i * 3] = pts[i][0];
+        a[i * 3 + 1] = pts[i][1];
+        a[i * 3 + 2] = pts[i][2];
+      }
+      B.line(a, pts.length, col, width, { alpha });
+    };
+
+    const hair = st.hair;
+    const isLongStraight = hair === "long_blunt_bangs" || hair === "long_right_bang";
+    const isLongWavy = hair === "wavy" || hair === "long_wavy_center";
+    const isShort = hair === "bob" || hair === "short_curly";
+    const isCurly = hair === "short_curly";
+
+    if (hair && hair !== "ponytail") {
+      // Main crown-to-ends hair volume wrapping from back midline to face-framing temples
+      const dropY = isShort ? By(3.9) : By(-5.6);
+      const waveAmp = isCurly ? 1.55 * k : isLongWavy ? 1.25 * k : isLongStraight ? 0.14 * k : 0.25 * k;
+      const nSide = 14;
+      for (const side of [1, -1]) {
+        for (let idx = 0; idx < nSide; idx++) {
+          const frac = idx / (nSide - 1); // 0 = back midline, 1 = front temple/cheek-framing
+          const az = Math.PI - frac * (hair === "long_wavy_center" ? 1.88 : 1.94);
+          const outerLayer = idx % 2 === 0;
+          const layerBoost = outerLayer ? 0.58 * k : 0.14 * k;
+          const pts: V3[] = [];
+          const steps = isCurly ? 24 : 18;
+          for (let j = 0; j <= steps; j++) {
+            const t = j / steps;
+            const y = crownY * (1 - t) + dropY * t;
+            const sy = Math.max(head.y0 + 0.5 * k, Math.min(head.y1 - 0.15 * k, y));
+            const s = head.at(sy);
+            if (!s) continue;
+            const rBack = Math.max(2.6 * k, s.xw - s.Bk);
+            const rFront = Math.max(2.6 * k, s.Fs - s.xw);
+            const rAng = Math.cos(az) >= 0 ? rFront : rBack;
+            const lift = (0.45 + 0.78 * Math.sin(t * Math.PI * 0.75)) * k + layerBoost * (0.3 + 0.7 * t);
+            const live = Math.sin(swayClock + idx * 0.45 + side) * 0.2 * k * t * t;
+            let waveX = 0, waveZ = 0;
+            if (isCurly) {
+              // Cute springy helical ringlets blooming from mid-ear down to chin!
+              const curlStart = Math.max(0, (t - 0.22) / 0.78);
+              const phi = t * Math.PI * 6.5 + idx * 0.95;
+              const amp = waveAmp * Math.pow(curlStart, 1.15);
+              waveX = Math.cos(phi) * amp * 0.85;
+              waveZ = Math.sin(phi) * amp * 0.95 + live;
+            } else {
+              const waveFreq = isLongWavy ? Math.PI * 3.8 : Math.PI * 1.8;
+              const w = Math.sin(t * waveFreq + idx * 0.65) * waveAmp * t + live;
+              waveX = w * 0.55;
+              waveZ = w * 0.45;
+            }
+            const bobCurl = hair === "bob" && t > 0.62 ? -1.85 * k * Math.pow((t - 0.62) / 0.38, 1.3) : 0;
+            const curlyPuff = isCurly && t > 0.45 ? 1.15 * k * Math.sin(((t - 0.45) / 0.55) * Math.PI * 0.85) : 0;
+            const shoulderFlare = !isShort && t > 0.55 ? (isLongWavy ? 1.15 : 0.7) * k * ((t - 0.55) / 0.45) : 0;
+            const xBase = s.xw + Math.cos(az) * (rAng + lift + curlyPuff * 0.35) + waveX;
+            const zBase = side * Math.sin(az) * (s.W + lift + bobCurl + curlyPuff + shoulderFlare) + side * waveZ;
+            pts.push([xBase, y, zBase]);
+          }
+          pushStrand(pts, outerLayer ? (isCurly ? 1.45 : 1.35) : 1.08, outerLayer ? (isCurly ? 0.92 : 0.84) : (isCurly ? 0.68 : 0.58));
+        }
+      }
+
+      // Soft crown volume arcs across the top of the head
+      for (let a = 0; a < 5; a++) {
+        const u = (a - 2) / 2.2;
+        const pts: V3[] = [];
+        for (let j = 0; j <= 12; j++) {
+          const t = j / 12;
+          const th = -0.75 + t * 1.5;
+          const y = crownY - Math.abs(Math.sin(th)) * 3.2 * k;
+          const s = head.at(Math.max(head.y0 + k, Math.min(head.y1 - 0.2 * k, y)));
+          if (!s) continue;
+          const x = s.xw + u * 2.4 * k - Math.cos(th) * 0.6 * k;
+          const z = Math.sin(th) * (s.W + 0.85 * k);
+          pts.push([x, y + 0.55 * k * Math.cos(th), z]);
+        }
+        pushStrand(pts, 1.1, 0.62);
+      }
+
+      // U.Ji: 厚平刘海 (thick, dense straight blunt horizontal bangs!)
+      if (hair === "long_blunt_bangs") {
+        // Outer dense blunt fringe (17 even strands cut straight across at brow By(15.0))
+        for (let b = -8; b <= 8; b++) {
+          const frac = b / 8;
+          const z0 = frac * 5.4 * k;
+          const pts: V3[] = [];
+          for (let j = 0; j <= 10; j++) {
+            const t = j / 10;
+            const y = By(21.7) * (1 - t) + By(15.0) * t;
+            const s = head.at(Math.max(head.y0 + k, Math.min(head.y1 - 0.2 * k, y)));
+            if (!s) continue;
+            const z = z0 * (0.28 + 0.72 * t);
+            const zc = Math.max(-s.W, Math.min(s.W, z));
+            const x = frontX(s, zc, true) + (0.85 + 0.65 * Math.sin(t * Math.PI * 0.85)) * k;
+            pts.push([x, y, z]);
+          }
+          pushStrand(pts, 1.4, 0.92);
+        }
+        // Inner thickness layer slightly tucked under for authentic 厚平刘海 fullness
+        for (let b = -5; b <= 5; b++) {
+          const frac = b / 5;
+          const z0 = frac * 4.6 * k;
+          const pts: V3[] = [];
+          for (let j = 0; j <= 8; j++) {
+            const t = j / 8;
+            const y = By(21.1) * (1 - t) + By(15.2) * t;
+            const s = head.at(Math.max(head.y0 + k, Math.min(head.y1 - 0.2 * k, y)));
+            if (!s) continue;
+            const z = z0 * (0.35 + 0.65 * t);
+            const zc = Math.max(-s.W, Math.min(s.W, z));
+            const x = frontX(s, zc, true) + (0.48 + 0.38 * Math.sin(t * Math.PI * 0.85)) * k;
+            pts.push([x, y, z]);
+          }
+          pushStrand(pts, 1.15, 0.68);
+        }
+        // Horizontal blunt-cut edge highlight across the bottom of the bangs
+        const edgePts: V3[] = [];
+        const sEdge = head.at(By(15.0));
+        if (sEdge) {
+          for (let i = -10; i <= 10; i++) {
+            const z = (i / 10) * 5.3 * k;
+            const zc = Math.max(-sEdge.W, Math.min(sEdge.W, z));
+            edgePts.push([frontX(sEdge, zc, true) + 0.88 * k, By(15.0), z]);
+          }
+          pushStrand(edgePts, 1.35, 0.84);
+        }
+      }
+
+      // Hyeyeon: cute little wispy bangs over forehead for short curly hair
+      if (hair === "short_curly") {
+        for (let b = -4; b <= 4; b++) {
+          const frac = b / 4;
+          const z0 = frac * 4.0 * k;
+          const pts: V3[] = [];
+          for (let j = 0; j <= 10; j++) {
+            const t = j / 10;
+            const y = By(21.4) * (1 - t) + By(15.8 - Math.abs(frac) * 0.55) * t;
+            const s = head.at(Math.max(head.y0 + k, Math.min(head.y1 - 0.2 * k, y)));
+            if (!s) continue;
+            const z = z0 * (0.28 + 0.72 * t) + Math.sin(t * Math.PI * 1.8 + b) * 0.3 * k;
+            const zc = Math.max(-s.W, Math.min(s.W, z));
+            const x = frontX(s, zc, true) + (0.62 + 0.52 * Math.sin(t * Math.PI)) * k;
+            pts.push([x, y, z]);
+          }
+          pushStrand(pts, 1.2, 0.82);
+        }
+      }
+
+      // Dahye: sleek right-side swooping bangs curving cleanly across FOREHEAD to temple (never across eyes/nose!)
+      if (hair === "long_right_bang" || hair === "wavy" || hair === "bob") {
+        const partSide = hair === "long_right_bang" || hair === "bob" ? -1 : 1;
+        const nSwoop = hair === "long_right_bang" ? 9 : 5;
+        for (let b = 0; b < nSwoop; b++) {
+          const pts: V3[] = [];
+          const frac = nSwoop > 1 ? b / (nSwoop - 1) : 0.5; // 0 = upper/front edge, 1 = fuller lower layer
+          const layerY = (frac - 0.5) * 1.15;
+          for (let j = 0; j <= 14; j++) {
+            const t = j / 14;
+            // Stay high across forehead (By(21.4) -> By(15.9)) while sweeping past eye, then taper down at temple to By(12.2)
+            const browArch = t < 0.7 ? Math.pow(t / 0.7, 1.35) * 0.62 : 0.62 + Math.pow((t - 0.7) / 0.3, 1.2) * 0.38;
+            const y = By(21.5 + layerY * 0.35) * (1 - browArch) + By(12.6 + layerY * 0.9) * browArch;
+            const s = head.at(Math.max(head.y0 + k, Math.min(head.y1 - 0.2 * k, y)));
+            if (!s) continue;
+            // Sweep rapidly from off-center part across forehead to the temple before dropping
+            const sweep = Math.pow(Math.sin(t * Math.PI * 0.5), 0.72);
+            const zStart = partSide * (-2.6 + frac * 1.5) * k;
+            const zEnd = partSide * (s.W + 0.85 * k);
+            const z = zStart * (1 - sweep) + zEnd * sweep;
+            const zc = Math.max(-s.W, Math.min(s.W, z));
+            // Hug forehead in front, then tuck back slightly along the temple so it frames the face cleanly
+            const templeTuck = Math.max(0, (t - 0.55) / 0.45);
+            const x = frontX(s, zc, true) + (0.72 + 0.42 * Math.sin(t * Math.PI * 0.85)) * k - templeTuck * 2.1 * k;
+            pts.push([x, y, z]);
+          }
+          pushStrand(pts, b % 2 === 0 ? 1.35 : 1.12, b % 2 === 0 ? 0.9 : 0.72);
+        }
+      }
+
+      // Haeryung: 中分 (center part) arching cleanly off the forehead to frame both temples — NO bangs!
+      if (hair === "long_wavy_center") {
+        for (const side of [1, -1]) {
+          for (let b = 0; b < 5; b++) {
+            const pts: V3[] = [];
+            const depthOff = b * 0.48 * k;
+            for (let j = 0; j <= 16; j++) {
+              const t = j / 16;
+              const y = By(21.8) * (1 - t) + By(1.8 - b * 0.9) * t;
+              const s = head.at(Math.max(head.y0 + k, Math.min(head.y1 - 0.2 * k, y)));
+              if (!s) continue;
+              // Open quickly from z=0 at the upper forehead so it clears the eyes & frames the temples/cheeks
+              const open = Math.pow(Math.sin(Math.min(1, t * 1.65) * Math.PI * 0.5), 0.55);
+              const wave = Math.sin(t * Math.PI * 3.2 + b * 0.7) * 0.65 * k * Math.min(1, t * 1.8);
+              const z = side * (0.2 * k + (s.W + 0.9 * k) * open) + side * wave;
+              const zc = Math.max(-s.W, Math.min(s.W, z));
+              // Pull smoothly back from forehead hairline past the temple/cheekbone so profile stays clean
+              const sideSweep = Math.min(1, t * 1.75);
+              const xForehead = frontX(s, zc, true) + 0.62 * k;
+              const xTemple = s.xw + 2.4 * k - depthOff + wave * 0.4;
+              const x = xForehead * (1 - sideSweep) + xTemple * sideSweep;
+              pts.push([x, y, z]);
+            }
+            pushStrand(pts, 1.28, 0.85);
+          }
+        }
+      }
+
+      if (hair === "bangs") {
+        for (let b = -6; b <= 6; b++) {
+          const pts: V3[] = [];
+          const frac = b / 6;
+          const z0 = frac * 4.9 * k;
+          const edgeDip = Math.abs(frac) * Math.abs(frac) * 1.45;
+          for (let j = 0; j <= 10; j++) {
+            const t = j / 10;
+            const y = By(21.6) * (1 - t) + By(15.8 - edgeDip) * t;
+            const s = head.at(Math.max(head.y0 + k, Math.min(head.y1 - 0.2 * k, y)));
+            if (!s) continue;
+            const z = z0 * (0.35 + 0.65 * t);
+            const x = frontX(s, Math.max(-s.W, Math.min(s.W, z)), true) + (0.55 + 0.42 * Math.sin(t * Math.PI)) * k;
+            pts.push([x, y, z]);
+          }
+          pushStrand(pts, b % 2 === 0 ? 1.2 : 0.95, b % 2 === 0 ? 0.85 : 0.62);
+        }
+      }
+    } else if (hair === "ponytail") {
+      // HIGH K-POP PONYTAIL: sleek pulled-up scalp lines converging into a high perched tie above the crown!
+      const tie: V3 = [-4.6 * k, By(22.9), 0];
+
+      // Dense pulled-up scalp strands from forehead, temples, sides, and nape up to the high tie
+      for (const side of [1, -1]) {
+        for (let idx = 0; idx < 10; idx++) {
+          const frac = idx / 9;
+          const pts: V3[] = [];
+          const azStart = 0.25 + frac * (Math.PI - 0.35);
+          const yStart = By(19.4 - Math.sin(frac * Math.PI) * 8.2 - (frac > 0.7 ? (frac - 0.7) * 16.0 : 0));
+          for (let j = 0; j <= 10; j++) {
+            const t = j / 10;
+            const y = yStart * (1 - t) + tie[1] * t + Math.sin(t * Math.PI) * 1.45 * k;
+            const sy = Math.max(head.y0 + 0.6 * k, Math.min(head.y1 - 0.15 * k, y));
+            const s = head.at(sy);
+            if (!s) continue;
+            const rAng = Math.cos(azStart) >= 0 ? Math.max(2.5 * k, s.Fs - s.xw) : Math.max(2.5 * k, s.xw - s.Bk);
+            const sx = s.xw + Math.cos(azStart) * (rAng + 0.55 * k);
+            const sz = side * Math.sin(azStart) * (s.W + 0.55 * k);
+            const u = Math.pow(t, 1.35);
+            pts.push([sx * (1 - u) + tie[0] * u, y, sz * (1 - u)]);
+          }
+          pushStrand(pts, idx % 2 === 0 ? 1.2 : 0.95, idx % 2 === 0 ? 0.78 : 0.56);
+        }
+      }
+
+      // Cute wispy front side-tendrils (makes the high ponytail frame the face in front view)
+      for (const side of [1, -1]) {
+        for (let f = 0; f < 2; f++) {
+          const pts: V3[] = [];
+          for (let j = 0; j <= 10; j++) {
+            const t = j / 10;
+            const y = By(19.0) * (1 - t) + By(8.5 - f * 2.2) * t;
+            const s = head.at(Math.max(head.y0 + k, Math.min(head.y1 - 0.2 * k, y)));
+            if (!s) continue;
+            const z = side * (s.W + (0.25 + f * 0.4) * k) - side * 0.4 * k * t;
+            const x = s.Fs - (2.1 + f * 0.7) * k + Math.sin(t * Math.PI * 1.4) * 0.65 * k;
+            pts.push([x, y, z]);
+          }
+          pushStrand(pts, 1.15, 0.78);
+        }
+      }
+
+      // Double glowing scrunchie / tie ring perched high at the crown
+      for (const rOff of [0, 0.45 * k]) {
+        const ringPts: V3[] = [];
+        for (let j = 0; j <= 20; j++) {
+          const a = (j / 20) * Math.PI * 2;
+          ringPts.push([
+            tie[0] - rOff * 0.6 + Math.cos(a) * 0.85 * k,
+            tie[1] + rOff * 0.45 + Math.sin(a) * 1.05 * k,
+            Math.sin(a + 1.1) * 1.15 * k,
+          ]);
+        }
+        pushStrand(ringPts, 1.7, 0.95);
+      }
+
+      // Lush, high-arching voluminous ponytail (16 layered strands springing UP above the crown then cascading down!)
+      for (let p = 0; p < 16; p++) {
+        const ringAng = (p / 16) * Math.PI * 2;
+        const spreadZ = Math.sin(ringAng) * 3.1 * k;
+        const spreadY = Math.cos(ringAng) * 1.35 * k;
+        const lenScale = 0.86 + 0.28 * ((p % 4) / 3);
+        const pts: V3[] = [];
+        for (let j = 0; j <= 18; j++) {
+          const t = j / 18;
+          // High fountain arch: rises UP +3.4cm above the tie before sweeping back & tumbling past the shoulders
+          const archUp = Math.sin(Math.pow(t, 0.65) * Math.PI * 0.78) * (3.6 * k + spreadY * 0.7);
+          const fall = Math.pow(t, 1.95) * (25.5 * k * lenScale);
+          const sway = Math.sin(swayClock * 1.15 + p * 0.55) * 0.55 * k * t * t;
+          const wave = Math.sin(t * Math.PI * 3.0 + p * 0.9) * 0.55 * k * t;
+          const x = tie[0] - Math.sin(t * Math.PI * 0.68) * (6.8 * k + Math.abs(spreadY) * 0.9) - t * 4.2 * k + wave * 0.4;
+          const y = tie[1] + archUp - fall;
+          const z = spreadZ * (0.18 + 1.05 * Math.sin(t * Math.PI * 0.72)) + sway + wave * 0.35;
+          pts.push([x, y, z]);
+        }
+        pushStrand(pts, p % 2 === 0 ? 1.35 : 1.05, p % 2 === 0 ? 0.88 : 0.64);
+      }
+    }
+
+    if (st.earrings) {
+      // Glowing hoop earrings below each ear
+      const ey = By(8.5);
+      const s = head.at(ey);
+      if (s) {
+        for (const side of [1, -1]) {
+          const cx = -0.8 * k;
+          const cz = side * (s.W + 1.25 * k);
+          const r = 1.05 * k;
+          const hoop: V3[] = [];
+          for (let j = 0; j <= 18; j++) {
+            const a = (j / 18) * Math.PI * 2;
+            hoop.push([cx + Math.cos(a) * r, ey - r + Math.sin(a) * r, cz]);
+          }
+          pushStrand(hoop, 1.35, 0.9);
+        }
+      }
+    }
   }
 
   private nearestEcho(t: number): Echo | null {
@@ -1116,10 +1715,11 @@ export class Anatomy3D {
       const u = norm3(cross(up, n));
       return [u, cross(n, u)];
     };
-    // the iris shows less as the lids close
-    const seen = 1 - smooth(0.4, 0.9, e.lid);
     const wide = Math.max(0, e.brow);
     for (const c of rest.eyes) {
+      const out = Math.sign(c[2]);
+      const eyeLid = out === this.winkSide ? Math.max(e.lid, this.wink) : e.lid;
+      const seen = 1 - smooth(0.4, 0.9, eyeLid);
       // a sphere's outline is the circle facing the camera
       const toCam = norm3([cam.x - c[0], cam.y - c[1], cam.z - c[2]]);
       const [u, v] = basis(toCam);
@@ -1132,13 +1732,12 @@ export class Anatomy3D {
       L.ellipse(pc, scale3(iu, r * 0.2), scale3(iv, r * 0.2), 14);
       // the lids: an almond over the front of the eyeball, inner corner towards the nose; the
       // upper one opens wide on a high note and comes down onto the lower one to shut
-      const out = Math.sign(c[2]);
       const lidAt = (open: number, sv: number, sgn: number) => open * (1 - sv * sv) + 0.06 * sv * out * sgn;
       const lid = (upper: boolean) => {
         for (let i = 0; i <= 16; i++) {
           const sv = -1 + i / 8, al = out * sv * 0.95;
           const lo = lidAt(-0.36, sv, -1);
-          const be = upper ? lidAt(0.5 + 0.2 * wide, sv, 1) * (1 - e.lid) + (lo + 0.03) * e.lid : lo;
+          const be = upper ? lidAt(0.5 + 0.2 * wide, sv, 1) * (1 - eyeLid) + (lo + 0.03) * eyeLid : lo;
           L.p(c[0] + 1.04 * r * Math.cos(be) * Math.cos(al), c[1] + 1.04 * r * Math.sin(be), c[2] + 1.04 * r * Math.cos(be) * Math.sin(al));
         }
         L.end();
@@ -1147,7 +1746,7 @@ export class Anatomy3D {
       lid(false);
       // the brow above it: up with the pitch, knit (inner end down) on a low note, and on a long
       // high note with the eyes shut, the inner end up (the singer feeling it)
-      const lift = 0.3 * e.brow, knit = 0.28 * Math.max(0, -e.brow), feel = 0.22 * e.lid * wide;
+      const lift = 0.3 * e.brow, knit = 0.28 * Math.max(0, -e.brow), feel = 0.22 * eyeLid * wide;
       for (let i = 0; i <= 12; i++) {
         const sv = -1 + i / 6, al = out * (0.15 + sv * 0.62), inner = (1 - sv) / 2;
         const be = 0.82 + 0.12 * (1 - sv * sv) - 0.06 * sv + lift + (feel - knit) * inner;
@@ -1233,7 +1832,8 @@ export class Anatomy3D {
       const edge = upper ? ul : ll, far = upper ? yTop : yBot;
       const ye = yc + (edge.y - yc) * sz;
       const span = far - edge.y;
-      const y = ye + ((M.y - edge.y) * (far - ye)) / (Math.abs(span) < 1e-4 ? 1e-4 : span);
+      const smileLift = this.smile > 0 ? this.smile * 0.52 * k * Math.pow(Math.min(1, Math.abs(z) / Wl), 1.8) * (1 - 0.6 * t) : 0;
+      const y = ye + ((M.y - edge.y) * (far - ye)) / (Math.abs(span) < 1e-4 ? 1e-4 : span) + smileLift;
       const g = Math.pow(Math.max(0, 1 - (z / Wl) ** 2), 1.5);
       const bulge = M.x - base(M.y, 0) + (avg0 - (upper ? bulge0u : bulge0l)) * (1 - sz) * (1 - t);
       const x = base(y, z) + bulge * g;

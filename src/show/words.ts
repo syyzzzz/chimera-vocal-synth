@@ -10,6 +10,8 @@ export interface Melody {
   bpm: number;
   t0?: number;
   lyrics: string;
+  /** optional authentic display text (when `lyrics` is phonetically respelled for pronunciation) */
+  displayLyrics?: string;
   notes: [number, number][];
   /** sung syllables from a language front end: used instead of reading the lyrics as English */
   syllables?: Syllable[];
@@ -41,9 +43,11 @@ export function sungWords(m: Melody, syls: Syllable[], spell: Record<string, str
   const respell = new Map(Object.entries(spell).map(([k, v]) => [k.toLowerCase(), v]));
   const parent: number[] = [];
   syls.forEach((s, i) => parent.push(s.melisma && i > 0 ? parent[i - 1] : i));
+  const isHangul = (s: string) => /[\uac00-\ud7a3]/.test(s);
   const shown = parent.map((p) => {
     const s = syls[p];
-    return (respell.get(s.text.toLowerCase()) ?? s.text) + (s.wordEnd ? "" : "-");
+    const txt = respell.get(s.text.toLowerCase()) ?? s.text;
+    return txt + (s.wordEnd || isHangul(txt) ? "" : "-");
   });
   return { times, shown, parent };
 }

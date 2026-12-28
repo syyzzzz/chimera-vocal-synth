@@ -2716,10 +2716,81 @@ input[type="range"]::-moz-range-thumb {
 
 .duet-top {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 18px;
   min-width: 0;
   padding: 4px 2px;
+}
+
+.duet-addons {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.duet-addon-base {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  padding-right: 4px;
+}
+
+.addon-btn {
+  --addon-col: #38f29c;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-dim);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.addon-btn:hover {
+  border-color: var(--addon-col);
+  color: #fff;
+}
+
+.addon-btn.on {
+  border-color: var(--addon-col);
+  background: color-mix(in srgb, var(--addon-col) 22%, #000);
+  color: #fff;
+  box-shadow: 0 0 14px color-mix(in srgb, var(--addon-col) 55%, transparent);
+}
+
+.addon-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.25);
+  transition: all 0.14s ease;
+}
+
+.addon-btn.on .addon-dot {
+  background: var(--addon-col);
+  box-shadow: 0 0 8px var(--addon-col);
+}
+
+.addon-state {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  letter-spacing: 0.08em;
+}
+
+.addon-btn.on .addon-state {
+  background: var(--addon-col);
+  color: #05070a;
+  font-weight: 700;
 }
 
 .duet-title {
@@ -2733,6 +2804,17 @@ input[type="range"]::-moz-range-thumb {
   color: var(--text-dim);
 }
 
+.duet-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-height: 0;
+}
+
+.duet-stage.has-backing {
+  grid-template-columns: minmax(0, 1fr) 220px;
+}
+
 .duet-heads {
   display: grid;
   grid-template-columns: repeat(var(--voices, 2), minmax(0, 1fr));
@@ -2740,8 +2822,31 @@ input[type="range"]::-moz-range-thumb {
   min-height: 0;
 }
 
+.duet-backing {
+  display: grid;
+  grid-template-columns: 1fr;
+  grid-template-rows: repeat(var(--backing, 4), minmax(0, 1fr));
+  gap: 6px;
+  min-height: 0;
+}
+
+.duet-backing .screen-body {
+  min-height: 0;
+}
+
+.duet-backing .screen-head {
+  padding: 4px 8px;
+  font-size: 10px;
+}
+
 .duet-head .screen-body {
-  min-height: 180px;
+  min-height: 120px;
+}
+
+.duet-head.ending-fairy {
+  border-color: rgba(255, 110, 199, 0.85);
+  box-shadow: 0 0 22px rgba(255, 75, 165, 0.35), inset 0 0 18px rgba(255, 75, 165, 0.14);
+  transition: border-color 0.45s ease, box-shadow 0.45s ease;
 }
 
 .duet-bar {
@@ -2765,6 +2870,30 @@ input[type="range"]::-moz-range-thumb {
 .duet-bar input[type="range"] {
   flex: 1 1 auto;
   min-width: 0;
+}
+
+/* Clean 16:9 video export mode (?export=1): hides bottom transport/scrubber bar */
+.duet.export-video {
+  grid-template-rows: auto minmax(0, 1fr);
+  padding: 8px 16px 12px;
+}
+.duet.export-video .duet-bar {
+  display: none;
+}
+
+/* Clean 4-vocal thumbnail capture mode (?thumb=1): hides top title bar, sidebar, and bottom bar */
+.duet.export-thumb {
+  grid-template-rows: minmax(0, 1fr);
+  padding: 10px 14px;
+}
+.duet.export-thumb .duet-top,
+.duet.export-thumb .duet-bar,
+.duet.export-thumb .duet-backing {
+  display: none;
+}
+.duet.export-thumb .duet-stage,
+.duet.export-thumb .duet-stage.has-backing {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .duet-msg {

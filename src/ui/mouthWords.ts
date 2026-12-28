@@ -65,10 +65,35 @@ export function mouthWords(
     const base = Math.max(26, Math.min(64, r.pxPerCm * 1.7));
     const by = Math.min(h - 14, ly + r.pxPerCm * 18);
     let newestUnder = below;
+    const isHangul = (s: string) => /[\uac00-\ud7a3]/.test(s);
     for (const { word: wd, left } of trail) {
+      const hangul = isHangul(wd.text);
+      // One-letter-by-one-letter Korean mode: only draw the active syllable (brief soft fade on exit)
       const age = left === null ? 0 : clock - left;
-      const u = Math.min(1, age / FADE);
-      const text = wd.text.toUpperCase();
+      if (hangul && left !== null && age > 0.14) continue;
+      const fadeDur = hangul ? 0.14 : FADE;
+      const u = Math.min(1, age / fadeDur);
+      const text = hangul ? wd.text : wd.text.toUpperCase();
+      if (hangul) {
+        const size = Math.max(30, Math.min(64, r.pxPerCm * 1.9)) * (1 - 0.15 * u);
+        const alpha = left === null ? 1 : (1 - u) ** 2;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.font = `700 ${Math.round(size)}px "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.shadowColor = color;
+        ctx.shadowBlur = 18;
+        ctx.fillStyle = color;
+        // Always stay right in front of the mouth (never drop to the bottom of the frame)
+        const margin = Math.max(26, size * 0.65);
+        const tx = Math.max(margin, Math.min(w - margin, x0 + side * (size * 0.45)));
+        const ty = Math.max(margin, Math.min(h - margin, ly - age * 35));
+        ctx.fillText(text, tx, ty);
+        ctx.restore();
+        if (left === null) newestUnder = false;
+        continue;
+      }
       ctx.font = hfont(base, "m");
       const wide = ctx.measureText(text).width * 1.08;
       // label() draws nothing under LABEL_MIN: a word that wouldn't fit in front of the mouth even
