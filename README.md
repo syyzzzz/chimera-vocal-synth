@@ -1,8 +1,8 @@
 # Syzzling × CHIMERA
 
-A performance fork by **Syzzling** based on [Jameson Hodge’s CHIMERA and its contributors](https://github.com/jamesondh/chimera-vocal-synth/tree/bd269c5d13e9dd04c099eec5fff769ccc5f52c43). The physical voice engine, language front ends, rig and original duet player come from upstream. See the [research and data credits](docs/architecture.md#references-and-credits), original history and [MIT license](LICENSE).
+I use this personal fork for K-pop covers. The original synthesizer is the work of [Jameson Hodge and the CHIMERA contributors](https://github.com/jamesondh/chimera-vocal-synth/tree/bd269c5d13e9dd04c099eec5fff769ccc5f52c43). The physical voice engine, language front ends, rig and original duet player come from upstream. See the [research and data credits](docs/architecture.md#references-and-credits), original history and [MIT license](LICENSE).
 
-[Watch the performances](https://www.youtube.com/channel/UCEUDosKMsRLTXAOWBUviyGg) · [Review the first extension changes](tests/syzzling.test.ts)
+[Watch the performances](https://www.youtube.com/channel/UCEUDosKMsRLTXAOWBUviyGg) · [Hangul regression test](tests/syzzling.test.ts)
 
 ## What changed
 
@@ -10,12 +10,12 @@ A performance fork by **Syzzling** based on [Jameson Hodge’s CHIMERA and its c
 - The player synchronizes optional audio layers and adds section navigation, backing voices and separate display spelling.
 - The visualizer adds Hangul caption handling, custom styling and staggered ending poses.
 
-Run `bun install`, then `bun run dev` with the upstream Rust/Wasm prerequisites below. The default playground is upstream. To try the extensions, use your own local show under `public/shows/demo/` with `?show=demo`. See [the loader](src/ui/components/DuetPage.tsx) for required audio and telemetry. Syzzling Studio exports the optional sections and endingFairy fields. Production files stay private.
+Run `bun install`, then `bun --bun run dev` with the upstream Rust/Wasm prerequisites below. The default playground is upstream. To try the extensions, use your own local show under `public/shows/demo/` with `?show=demo`. See [the loader](src/ui/components/DuetPage.tsx) for required audio and telemetry. Syzzling Studio exports the optional sections and endingFairy fields. Production files stay private.
 
 ### Performance credits
 
 *Love Options* (연애의 조건) was performed by BESTie and composed and produced by Brave Brothers / Brave Sound. Syzzling handled the cover arrangement, Hangul alignment, performer styling, choreography and capture. The production used Rust, WebAssembly, Three.js, React, Zustand, Vite, Bun, Playwright (Apache-2.0), Apple AVFoundation and VideoToolbox. See upstream for component licenses and notices.
- The code license does not grant rights to recordings, compositions or artwork. Original project documentation follows.
+The code license does not grant rights to recordings, compositions or artwork. Original project documentation follows.
 
 ---
 
