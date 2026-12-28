@@ -18,9 +18,11 @@ export class Transport {
   readonly ctx: AudioContext;
   private buffer: AudioBuffer | null = null;
   private src: AudioBufferSourceNode | null = null;
+  private readonly layers = new Map<string, { buffer: AudioBuffer; gainNode: GainNode; src: AudioBufferSourceNode | null; gain: number }>();
   private offset = 0;
   private startedAt = 0;
   private playing = false;
+  private exportTime: number | null = null;
   /** the source has rendered its last sample; the track ends once that is heard */
   private rendered = false;
   /** bumped by every play, pause, seek and dispose: a late resume result for an old one is ignored */
@@ -41,6 +43,21 @@ export class Transport {
   async load(data: ArrayBuffer): Promise<void> {
     this.buffer = await this.ctx.decodeAudioData(data);
     this.emit();
+  }
+
+  async loadLayer(id: string, data: ArrayBuffer, initialGain = 0): Promise<void> {
+    const buffer = await this.ctx.decodeAudioData(data);
+    const gainNode = this.ctx.createGain();
+    gainNode.gain.value = initialGain;
+    gainNode.connect(this.ctx.destination);
+    this.layers.set(id, { buffer, gainNode, src: null, gain: initialGain });
+  }
+
+  setLayerGain(id: string, gain: number): void {
+    const l = this.layers.get(id);
+    if (!l) return;
+    l.gain = gain;
+    l.gainNode.gain.setTargetAtTime(gain, this.ctx.currentTime, 0.015);
   }
 
   get duration(): number {
@@ -66,6 +83,7 @@ export class Transport {
 
   /** Call from the tap itself: iOS only lets a user gesture start audio. */
   play(): void {
+    this.exportTime = null;
     if (!this.buffer || this.playing) return;
     const gen = ++this.generation;
     preferPlaybackSession();
@@ -80,6 +98,7 @@ export class Transport {
   }
 
   pause(): void {
+    this.exportTime = null;
     if (!this.playing) return;
     this.generation++;
     this.offset = this.time();
@@ -89,6 +108,7 @@ export class Transport {
   }
 
   seek(t: number): void {
+    this.exportTime = null;
     this.generation++;
     this.offset = Math.min(this.duration, Math.max(0, t));
     this.epoch++;
@@ -99,8 +119,18 @@ export class Transport {
     this.emit();
   }
 
+  /** Deterministic external clock for offline HD video export (no WebAudio output). */
+  setExportTime(t: number): void {
+    this.stopSource();
+    this.exportTime = Math.min(this.duration, Math.max(0, t));
+    this.offset = this.exportTime;
+    this.playing = true;
+    this.emit();
+  }
+
   /** the audible playhead (s) */
   time(): number {
+    if (this.exportTime !== null) return this.exportTime;
     if (!this.playing) return this.offset;
     const t = Math.min(this.duration, this.offset + Math.max(0, this.audibleNow() - this.startedAt));
     if (this.rendered && t >= this.duration) {
@@ -130,12 +160,26 @@ export class Transport {
     this.rendered = false;
     this.startedAt = this.ctx.currentTime;
     src.start(this.startedAt, this.offset);
+    for (const l of this.layers.values()) {
+      const ls = this.ctx.createBufferSource();
+      ls.buffer = l.buffer;
+      ls.connect(l.gainNode);
+      l.src = ls;
+      if (this.offset < l.buffer.duration) ls.start(this.startedAt, this.offset);
+    }
   }
 
   private stopSource(): void {
     const src = this.src;
     this.src = null;
     this.rendered = false;
+    for (const l of this.layers.values()) {
+      if (l.src) {
+        try { l.src.stop(); } catch {}
+        l.src.disconnect();
+        l.src = null;
+      }
+    }
     if (!src) return;
     src.onended = null;
     try {
