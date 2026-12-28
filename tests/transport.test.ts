@@ -30,6 +30,9 @@ class FakeContext {
   destination = {};
   sources: FakeSource[] = [];
   resumeResult: "ok" | "fail" = "ok";
+  createGain() {
+    return { connect() {}, gain: { value: 0, setTargetAtTime() {} } };
+  }
   createBufferSource() {
     const s = new FakeSource();
     this.sources.push(s);
@@ -134,4 +137,22 @@ describe("Transport", () => {
     expect(t.isPlaying).toBe(false);
     expect(t.time()).toBeCloseTo(2.8, 6);
   });
+});
+
+test("layers stay on the master clock through seek, pause and export", async () => {
+  const { ctx, t } = await make();
+  await t.loadLayer("backing", new ArrayBuffer(0));
+  ctx.currentTime = 3;
+  t.play();
+  t.seek(12);
+  expect(ctx.sources.slice(0, 2).every(s => s.stopped)).toBe(true);
+  expect(ctx.sources.slice(2).map(s => s.started)).toEqual([[3, 12], [3, 12]]);
+  t.setExportTime(18);
+  expect(ctx.sources.every(s => s.stopped)).toBe(true);
+  ctx.currentTime = 20;
+  t.pause();
+  expect(t.time()).toBe(18);
+  t.setExportTime(22);
+  t.play();
+  expect(ctx.sources.slice(-2).map(s => s.started)).toEqual([[20, 22], [20, 22]]);
 });

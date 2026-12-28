@@ -83,6 +83,7 @@ export class Transport {
 
   /** Call from the tap itself: iOS only lets a user gesture start audio. */
   play(): void {
+    if (this.exportTime !== null) this.playing = false;
     this.exportTime = null;
     if (!this.buffer || this.playing) return;
     const gen = ++this.generation;
@@ -98,10 +99,10 @@ export class Transport {
   }
 
   pause(): void {
-    this.exportTime = null;
     if (!this.playing) return;
     this.generation++;
     this.offset = this.time();
+    this.exportTime = null;
     this.stopSource();
     this.playing = false;
     this.emit();
